@@ -23,12 +23,16 @@ impl Login {
 
 /// Decide whether a toplevel is an EVE client and, if so, its login state.
 ///
-/// `None` means "not a client" (wrong app_id, or the launcher).
+/// `None` means "not a client": wrong app_id, the launcher, or a window
+/// with no title at all. The launcher keeps an untitled helper toplevel
+/// under `steam_app_8500` for as long as it runs; the client itself is
+/// never untitled for longer than its first frames (it maps as "EVE"), and
+/// is picked up by the title update that follows.
 pub fn classify(app_ids: &[String], app_id: &str, title: &str) -> Option<Login> {
     if !app_ids.iter().any(|id| id == app_id) {
         return None;
     }
-    if title == LAUNCHER_TITLE {
+    if title == LAUNCHER_TITLE || title.trim().is_empty() {
         return None;
     }
     if let Some(name) = title.strip_prefix(CLIENT_PREFIX) {
@@ -64,6 +68,12 @@ mod tests {
     #[test]
     fn launcher_is_not_a_client() {
         assert_eq!(classify(&ids(), "steam_app_8500", "EVE Launcher"), None);
+    }
+
+    #[test]
+    fn untitled_window_is_not_a_client() {
+        assert_eq!(classify(&ids(), "steam_app_8500", ""), None);
+        assert_eq!(classify(&ids(), "steam_app_8500", "  "), None);
     }
 
     #[test]
