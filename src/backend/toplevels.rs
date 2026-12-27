@@ -60,7 +60,7 @@ impl ToplevelInfoHandler for AppData {
     fn new_toplevel(&mut self, _: &Connection, _: &QueueHandle<Self>, handle: &Handle) {
         let Some(info) = self.toplevel_info_state.info(handle).cloned() else { return };
         if let Some(client) = self.client_info(&info) {
-            tracing::info!(title = %info.title, "client added");
+            tracing::info!(title = %info.title, state = ?info.state, "client added");
             self.send_event(Event::ClientAdded(handle.clone(), client));
             self.start_capture(handle);
         } else {
