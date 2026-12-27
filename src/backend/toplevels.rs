@@ -72,7 +72,7 @@ impl ToplevelInfoHandler for AppData {
         let Some(info) = self.toplevel_info_state.info(handle).cloned() else { return };
         match self.client_info(&info) {
             Some(client) => {
-                tracing::debug!(title = %info.title, activated = client.activated, "client updated");
+                tracing::debug!(title = %info.title, state = ?info.state, "client updated");
                 self.send_event(Event::ClientUpdated(handle.clone(), client));
                 self.start_capture(handle);
             }
