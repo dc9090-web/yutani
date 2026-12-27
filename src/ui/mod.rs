@@ -2138,7 +2138,17 @@ impl Application for App {
         &mut self.core
     }
 
-    fn init(core: cosmic::app::Core, flags: AppFlags) -> (Self, Task<cosmic::Action<Msg>>) {
+    fn init(mut core: cosmic::app::Core, flags: AppFlags) -> (Self, Task<cosmic::Action<Msg>>) {
+        // No automatic background blur. With a frosted theme (COSMIC 1.12+)
+        // libcosmic asks the compositor to blur what is behind every
+        // surface it does not track as "the main window" — which is each
+        // thumbnail's layer surface — and the thumbnail image is a
+        // subsurface placed *below* that surface, so the blur is drawn
+        // over it: every thumbnail showed as a smear of itself. There is
+        // no per-surface opt-out for surfaces made with a bare
+        // `get_layer_surface`, so it is off for the whole process; the
+        // settings window is opaque as a result.
+        core.set_auto_blur(Default::default());
         let (layout, layout_poisoned) = match Layout::try_load() {
             Ok(Some(layout)) => (layout, false),
             Ok(None) => (Layout::default(), false),
