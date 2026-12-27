@@ -184,6 +184,20 @@ impl AppData {
         }
     }
 
+    /// [`super::Cmd::Resubmit`]: the next capture for `session`, unless the
+    /// client's capture has been stopped or restarted since it was asked for.
+    pub fn resubmit(&mut self, handle: &Handle, session: &CaptureSession, conn: &Connection) {
+        let Some(capture) = self.captures.get(handle).cloned() else { return };
+        let mut guard = capture.session.lock().unwrap();
+        if let Some(state) = guard.as_mut() {
+            if state.session != *session {
+                return;
+            }
+            state.resubmit_pending = false;
+            state.submit(&capture, conn, &self.qh);
+        }
+    }
+
     fn allocate(&mut self, formats: &Formats) -> Option<[Buffer; BUFFER_COUNT]> {
         let a = self.create_buffer(formats);
         let b = self.create_buffer(formats);
@@ -241,7 +255,7 @@ impl ScreencopyHandler for AppData {
         }
     }
 
-    fn ready(&mut self, conn: &Connection, qh: &QueueHandle<Self>, capture_frame: &CaptureFrame, frame: Frame) {
+    fn ready(&mut self, _: &Connection, _: &QueueHandle<Self>, capture_frame: &CaptureFrame, frame: Frame) {
         let Some(capture) = capture_frame.data::<FrameData>().and_then(|d| d.capture.upgrade()) else { return };
         let mut guard = capture.session.lock().unwrap();
         let Some(state) = guard.as_mut() else { return };
@@ -325,9 +339,8 @@ impl ScreencopyHandler for AppData {
         // compositor and at least one frame interval since the last submit.
         // The wait is computed *after* the release resolves, since waiting
         // for release can itself take longer than the frame interval.
-        let capture_for_task = capture.clone();
-        let conn = conn.clone();
-        let qh = qh.clone();
+        let handle = capture.handle.clone();
+        let cmd_tx = self.cmd_tx.clone();
         let fps = self.fps.clone();
         self.thread_pool.spawn_ok(async move {
             if let Some(release) = previous_release {
@@ -340,18 +353,8 @@ impl ScreencopyHandler for AppData {
             if !wait.is_zero() {
                 futures_timer::Delay::new(wait).await;
             }
-            let mut guard = capture_for_task.session.lock().unwrap();
-            if let Some(state) = guard.as_mut() {
-                // Belt and braces: `in_flight` is the primary guard against a
-                // stale task racing a restarted session on the same `Arc`,
-                // but also bail if this task no longer targets the session
-                // it was spawned for.
-                if state.session != session_id {
-                    return;
-                }
-                state.resubmit_pending = false;
-                state.submit(&capture_for_task, &conn, &qh);
-            }
+            // Not submitted from here: see `Cmd::Resubmit`.
+            let _ = cmd_tx.send(super::Cmd::Resubmit(handle, session_id));
         });
 
         drop(guard);
@@ -361,7 +364,7 @@ impl ScreencopyHandler for AppData {
         self.send_event(Event::Frame(capture.handle.clone(), image));
     }
 
-    fn failed(&mut self, conn: &Connection, qh: &QueueHandle<Self>, capture_frame: &CaptureFrame, reason: WEnum<FailureReason>) {
+    fn failed(&mut self, _: &Connection, _: &QueueHandle<Self>, capture_frame: &CaptureFrame, reason: WEnum<FailureReason>) {
         let Some(capture) = capture_frame.data::<FrameData>().and_then(|d| d.capture.upgrade()) else { return };
         {
             let mut guard = capture.session.lock().unwrap();
@@ -380,7 +383,9 @@ impl ScreencopyHandler for AppData {
                 if let Some(state) = guard.as_mut() {
                     state.buffers = buffers;
                     state.release = None;
-                    state.submit(&capture, conn, qh);
+                    // The failed frame still exists until this handler
+                    // returns: see `Cmd::Resubmit`.
+                    let _ = self.cmd_tx.send(super::Cmd::Resubmit(capture.handle.clone(), state.session.clone()));
                 }
                 drop(guard);
 
@@ -418,18 +423,11 @@ impl ScreencopyHandler for AppData {
                 let delay_ms = retry_delay_ms(n);
                 tracing::debug!("capture failed: {other:?}; retrying in {delay_ms}ms (attempt {n})");
                 let delay = Duration::from_millis(delay_ms);
-                let capture_for_task = capture.clone();
-                let conn = conn.clone();
-                let qh = qh.clone();
+                let handle = capture.handle.clone();
+                let cmd_tx = self.cmd_tx.clone();
                 self.thread_pool.spawn_ok(async move {
                     futures_timer::Delay::new(delay).await;
-                    let mut guard = capture_for_task.session.lock().unwrap();
-                    if let Some(state) = guard.as_mut() {
-                        if state.session != session_id {
-                            return;
-                        }
-                        state.submit(&capture_for_task, &conn, &qh);
-                    }
+                    let _ = cmd_tx.send(super::Cmd::Resubmit(handle, session_id));
                 });
             }
         }

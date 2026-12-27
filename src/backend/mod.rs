@@ -124,6 +124,14 @@ pub enum Cmd {
     /// per-client because outputs can differ in scale; the GL pass renders
     /// into buffers of exactly this size with exactly this radius.
     SetThumbSize(Handle, (u32, u32), u32),
+    /// Internal: submit this session's next capture. Sent by the capture
+    /// tasks rather than submitting from their own thread or from inside a
+    /// frame's `ready`/`failed` handler, because the finished frame object
+    /// is only destroyed once that handler has returned, and a
+    /// `create_frame` that reaches the compositor before the destroy is a
+    /// fatal protocol error. Commands run on the backend thread between
+    /// dispatches, so by then the old frame is gone.
+    Resubmit(Handle, cctk::screencopy::CaptureSession),
 }
 
 /// What the UI last asked for one client's thumbnail: the GL target size
@@ -189,6 +197,8 @@ pub struct AppData {
     pub captures: HashMap<Handle, Arc<capture::Capture>>,
     pub thread_pool: ThreadPool,
     pub sender: mpsc::Sender<Event>,
+    /// Our own command channel, for [`Cmd::Resubmit`].
+    pub cmd_tx: calloop::channel::Sender<Cmd>,
     pub app_ids: Vec<String>,
     pub fps: Arc<AtomicU32>,
     pub capabilities: HashSet<zcosmic_toplevel_manager_v1::ZcosmicToplelevelManagementCapabilitiesV1>,
@@ -256,6 +266,9 @@ impl AppData {
             }
             Cmd::ResumeCapture(handle) => {
                 self.set_paused(&handle, false, conn);
+            }
+            Cmd::Resubmit(handle, session) => {
+                self.resubmit(&handle, &session, conn);
             }
             Cmd::SetThumbSize(handle, size, radius_px) => {
                 if size.0 == 0 || size.1 == 0 {
@@ -418,6 +431,7 @@ fn start(conn: Connection, app_ids: Vec<String>, fps: u32) -> mpsc::Receiver<Eve
                     tracing::warn!("dmabuf feedback unsupported; shm only: {err}");
                 }
                 let registry_state = RegistryState::new(&globals);
+                let (cmd_sender, cmd_channel) = calloop::channel::channel();
                 let mut app_data = AppData {
                     qh: qh.clone(),
                     seat_state: SeatState::new(&globals, &qh),
@@ -432,6 +446,7 @@ fn start(conn: Connection, app_ids: Vec<String>, fps: u32) -> mpsc::Receiver<Eve
                     thread_pool: ThreadPool::builder().pool_size(1).create().expect("thread pool"),
                     registry_state,
                     sender,
+                    cmd_tx: cmd_sender.clone(),
                     app_ids,
                     fps: Arc::new(AtomicU32::new(fps)),
                     capabilities: HashSet::new(),
@@ -440,7 +455,6 @@ fn start(conn: Connection, app_ids: Vec<String>, fps: u32) -> mpsc::Receiver<Eve
                     steam_windows: HashSet::new(),
                 };
 
-                let (cmd_sender, cmd_channel) = calloop::channel::channel();
                 app_data.send_event(Event::CmdSender(cmd_sender));
 
                 let mut event_loop = calloop::EventLoop::try_new().expect("calloop");
