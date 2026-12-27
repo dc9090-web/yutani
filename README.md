@@ -47,7 +47,7 @@ Yutani is written in Rust against the protocols COSMIC ships today. Nothing is e
 | | Technology | Why it matters |
 | --- | --- | --- |
 | 🐧 | **Wayland, native** | The EVE client runs as a real Wayland toplevel under Proton (`PROTON_ENABLE_WAYLAND=1`). No XWayland, no window decorations from Wine. |
-| 🪐 | **COSMIC 1.11+** | Fully supported on COSMIC 1.11 and later; developed and tested on COSMIC 1.11 (cosmic-comp 1.11.0). `ext-image-copy-capture` and `ext-foreign-toplevel` for per-window capture, `zwlr_layer_shell` for the overlay, COSMIC's toplevel manager for focus. `yutani doctor` lists every protocol and whether your compositor has it. |
+| 🪐 | **COSMIC 1.11+** | Fully supported on COSMIC 1.11 and later; developed on COSMIC 1.11 and tested on 1.11 and 1.12 (cosmic-comp 1.12.0). `ext-image-copy-capture` and `ext-foreign-toplevel` for per-window capture, `zwlr_layer_shell` for the overlay, COSMIC's toplevel manager for focus. `yutani doctor` lists every protocol and whether your compositor has it. |
 | ⚡ | **Zero-copy capture** | Frames land in GPU `dmabuf` buffers via `gbm` and are post-processed on the GPU (scale, rounded corners). Nothing is read back to the CPU. Capture rate is yours to pick: 10, 15, 30 or 60 fps. |
 | 🦀 | **One small binary** | `yutani` is the daemon, the CLI and the settings window. `yutani-applet` is the panel applet. Both come from one `cargo build`. |
 | 📦 | **Arch / CachyOS** | A `PKGBUILD` builds a proper pacman package from this checkout. Upgrading is `makepkg -si` again. |
@@ -125,8 +125,9 @@ Set the overview, window positions and chat layout up once on one character, the
 
 ### Requirements
 
-- COSMIC **1.11 or later** on a Wayland session (CachyOS or Arch). Fully supported, and what Yutani is developed and tested on.
-- Proton with Wayland support for the clients. Tested with **GE-Proton11-11**.
+- COSMIC **1.11 or later** on a Wayland session (CachyOS or Arch). Fully supported; tested on 1.11 and 1.12.
+- Proton with Wayland support for the clients. Tested with **GE-Proton11-11** and **Proton 11.0**.
+- EVE's display mode set to **Fixed Window** in every client (Esc → Display & Graphics → Display Mode). In *Fullscreen* mode a client minimises itself when it loses focus, and a minimised window has nothing to capture: its thumbnail is black.
 - `curl` for character names (declared by the package).
 - A stable Rust toolchain to build (`rustup default stable`).
 
