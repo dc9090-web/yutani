@@ -9,7 +9,7 @@
 #     Settings → Desktop → Panel → Applets → add "Yutani"
 
 pkgname=yutani
-pkgver=0.4.2.r404.gcb7ad82
+pkgver=0.4.3.r407.g250a744
 pkgrel=1
 pkgdesc="Live thumbnails, hotkeys and a panel applet for EVE Online on COSMIC"
 arch=('x86_64')
