@@ -686,16 +686,8 @@ impl App {
     /// sleep lets the write happen; then the socket goes and the exit
     /// follows.
     fn quit(&self, reply: &ipc::Responder) -> (Reply, Task<cosmic::Action<Msg>>) {
-        let reply = reply.clone();
-        let task = cosmic::iced::Task::perform(
-            async move {
-                reply.respond(crate::ipc::Response::Ok);
-                tokio::time::sleep(Duration::from_millis(20)).await;
-                ipc::remove_socket();
-            },
-            |()| cosmic::Action::None,
-        )
-        .chain(cosmic::iced::exit());
+        let task =
+            cosmic::iced::Task::perform(wind_down(reply.clone(), ipc::remove_socket, leave), |()| cosmic::Action::None);
         (Reply::Later, task)
     }
 
@@ -2108,6 +2100,35 @@ impl App {
     }
 }
 
+/// `quit`, after the update that received it has returned: answer, give
+/// the connection task a moment to write that answer, remove the socket,
+/// leave. `leave` is the last thing the daemon does (see [`leave`]); it and
+/// `remove_socket` are parameters so a test can run the sequence without
+/// touching a running daemon's socket or ending the test process.
+async fn wind_down(reply: ipc::Responder, remove_socket: impl FnOnce(), leave: impl FnOnce()) {
+    reply.respond(crate::ipc::Response::Ok);
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    remove_socket();
+    leave();
+}
+
+/// End the process here, status 0, with no teardown at all.
+///
+/// Not `iced::exit()`: its teardown disconnects the Wayland display, and
+/// the backend thread shares that display (`Connection::from_backend`) and
+/// is still sending capture requests on it. With an EVE client open that
+/// was a SIGSEGV in `wl_proxy_marshal_array_flags`, which systemd counts as
+/// a crash and answers with a restart: `quit` brought Yutani straight back.
+/// Not `std::process::exit` either: it runs `atexit` handlers and static
+/// destructors (Mesa's, LLVM's) under threads that are still rendering.
+/// Nothing is lost by skipping all of it: the config and the layouts are
+/// written when they change, the log goes to an unbuffered stderr, and the
+/// compositor drops the surfaces and buffers of a client that is gone.
+fn leave() {
+    // SAFETY: `_exit` takes no pointers and does not return.
+    unsafe { libc::_exit(0) }
+}
+
 /// Where EVE's logs are, for the status line: the config override or the
 /// Steam library walk. `None` (with a warning) switches the feature off.
 fn resolve_logs_dir(config: &Config) -> Option<PathBuf> {
@@ -2913,6 +2934,30 @@ mod tests {
         let (how, _task) = app.quit(&reply);
         assert!(matches!(how, Reply::Later), "answered in the same update as the exit");
         assert!(rx.try_recv().is_err(), "the reply must come from the task, not from this call");
+    }
+
+    /// Daniel, 2027-01-01: the applet's service switch turned Yutani off
+    /// while an EVE client was open, and it was back a second later. `quit`
+    /// ended in `iced::exit()`, whose teardown disconnects the Wayland
+    /// display the backend thread shares and is still sending capture
+    /// requests on: SIGSEGV in `wl_proxy_marshal_array_flags`, a core dump,
+    /// and `Restart=on-failure` doing what it is there for. Quit now ends
+    /// the process itself, as its last step: after the answer is with the
+    /// connection task and the socket is gone, and without handing back to
+    /// iced for a teardown.
+    #[test]
+    fn quit_answers_removes_the_socket_and_then_leaves_by_itself() {
+        let (reply, mut rx) = ipc::Responder::detached();
+        let steps = std::cell::RefCell::new(Vec::new());
+        tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap().block_on(wind_down(
+            reply,
+            || steps.borrow_mut().push("socket removed"),
+            || {
+                assert!(matches!(rx.try_recv(), Ok(crate::ipc::Response::Ok)), "answered before leaving");
+                steps.borrow_mut().push("left");
+            },
+        ));
+        assert_eq!(*steps.borrow(), ["socket removed", "left"]);
     }
 
     /// [I1] Play in client A for a minute (no toplevel events), then click
